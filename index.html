@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Accordatore violino</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f5f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#161311" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Accordatore">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+@font-face{font-family:Jost;font-weight:400;src:url(jost-400.woff2) format("woff2")}
+@font-face{font-family:Jost;font-weight:500;src:url(jost-500.woff2) format("woff2")}
+:root{color-scheme:light dark;--bg:light-dark(#f5f5f2,#161311);--ink:light-dark(#1a1512,#f4efe8);--ok:light-dark(#1a56c4,#7fb0ff);--bad:light-dark(#cf3216,#b92a10)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);background:var(--bg);color:var(--ink);font:400 18px/1.4 Jost,Futura,system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column;align-items:center;transition:background-color .2s,color .2s}
+body.bad{background:var(--bad);color:#fff}
+body.ok{--now:var(--ok)}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;min-height:48px}
+button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+nav{display:flex;gap:8px;padding-top:14px;z-index:1}
+nav button{padding:0 18px;opacity:.55}
+nav button[aria-pressed=true]{opacity:1;font-weight:500;text-decoration:underline;text-underline-offset:8px;text-decoration-thickness:2px}
+main{flex:none;text-align:center;padding:3vh 20px 0;height:min(38vh,290px);width:100%}
+#note{font-size:min(20vh,136px);font-weight:500;line-height:1;color:var(--now,currentColor)}
+#say{margin:.4em auto 0;font-size:22px;max-width:30em;font-variant-numeric:tabular-nums}
+#go{border:2px solid currentColor;border-radius:99px;font-size:24px;padding:12px 38px;margin-top:4vh}
+canvas{flex:1;min-height:0;width:100%;display:block}
+#strings{display:flex;width:100%;max-width:520px;padding:8px 16px 0}
+#strings button{flex:1;font-size:22px;opacity:.55;touch-action:manipulation}
+#strings [aria-pressed=true]{opacity:1;font-weight:500;text-decoration:underline;text-underline-offset:8px;text-decoration-thickness:2px}
+#strings .on{opacity:1;font-weight:500;color:var(--now,currentColor)}
+#ref{display:flex;align-items:center;padding:4px 0 14px;font-variant-numeric:tabular-nums}
+#ref button{width:56px;font-size:26px;line-height:1;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#ref button:disabled{opacity:.3}
+#hz{min-width:5.6em;text-align:center}
+[hidden]{display:none!important}
+</style>
+<nav>
+<button id="tune" aria-pressed="true">Accorda</button>
+<button id="play" aria-pressed="false">Suona</button>
+</nav>
+<main>
+<button id="go">Ascolta</button>
+<div id="note" hidden></div>
+<p id="say"></p>
+</main>
+<canvas id="cv" aria-hidden="true"></canvas>
+<div id="strings" role="group" aria-label="Blocca una corda"><button id="s0" aria-pressed="false">Sol</button><button id="s1" aria-pressed="false">Re</button><button id="s2" aria-pressed="false">La</button><button id="s3" aria-pressed="false">Mi</button></div>
+<div id="ref" role="group" aria-label="Frequenza del La"><button id="down" aria-label="Abbassa il La di 1 Hz">−</button><output id="hz">La 440 Hz</output><button id="up" aria-label="Alza il La di 1 Hz">+</button></div>
+<script>
+/*pitch*/
+// YIN: restituisce la frequenza in Hz, oppure 0 se non c'è una nota chiara.
+function pitch(buf, sr) {
+  const max = Math.ceil(sr / 100), min = Math.floor(sr / 3600), W = buf.length - max - 1;
+  let e = 0;
+  for (let i = 0; i < W; i++) e += buf[i] * buf[i];
+  if (Math.sqrt(e / W) < 0.003) return 0;
+  const d = new Float32Array(max + 1), n = new Float32Array(max + 1);
+  n[0] = 1;
+  let sum = 0;
+  for (let t = 1; t <= max; t++) {
+    let s = 0;
+    for (let i = 0; i < W; i++) { const x = buf[i] - buf[i + t]; s += x * x; }
+    d[t] = s; sum += s; n[t] = sum ? s * t / sum : 1;
+  }
+  let t = min;
+  while (t < max && n[t] > 0.15) t++;
+  if (t >= max) return 0;
+  while (t < max && n[t + 1] < n[t]) t++;
+  if (t >= max) return 0;
+  const vertex = i => { const a = d[i - 1], b = d[i], c = d[i + 1], q = a - 2 * b + c; return q > 0 ? i + (a - c) / (2 * q) : i; };
+  // Sulle note acute misura più periodi insieme: serve per la precisione in cent.
+  let p = vertex(t);
+  for (let k = 2; k * p < max - 2; k++) {
+    let i = Math.round(k * p);
+    if (d[i - 1] < d[i]) i--; else if (d[i + 1] < d[i]) i++;
+    if (d[i] > d[i - 1] || d[i] > d[i + 1]) break;
+    p = vertex(i) / k;
+  }
+  return sr / p;
+}
+/*end*/
+{
+const $ = id => document.getElementById(id), body = document.body;
+const NAMES = ['Do','Do♯','Re','Re♯','Mi','Fa','Fa♯','Sol','Sol♯','La','La♯','Si'];
+const STRINGS = [55, 62, 69, 76], LOW = 415, HIGH = 466;
+const spans = [...document.querySelectorAll('#strings button')];
+let lock = null, A4 = 440, mode = 'tune', ctx, an, buf, live = false, note = null, noteAt = 0, off = 0, last = 0, trail = [];
+try { if (localStorage.violinoMode === 'play') mode = 'play'; const h = +localStorage.violinoLa; if (h >= LOW && h <= HIGH) A4 = h; } catch {}
+
+const nearest = m => mode === 'play' ? Math.round(m) : lock !== null ? lock : STRINGS.reduce((a, b) => Math.abs(b - m) < Math.abs(a - m) ? b : a);
+
+function reset() { note = null; off = 0; trail = []; idle(); }
+function idle() {
+  body.className = '';
+  spans.forEach(s => s.className = '');
+  if (live) { $('note').textContent = '–'; $('say').textContent = 'In ascolto'; }
+}
+function setMode(m) {
+  mode = m;
+  try { localStorage.violinoMode = m; } catch {}
+  $('tune').setAttribute('aria-pressed', m === 'tune');
+  $('play').setAttribute('aria-pressed', m === 'play');
+  $('strings').style.visibility = m === 'tune' ? '' : 'hidden';
+  reset();
+}
+
+// Tocca una corda per bloccarla, ritoccala per tornare al riconoscimento automatico.
+spans.forEach((b, i) => b.onclick = () => {
+  lock = lock === STRINGS[i] ? null : STRINGS[i];
+  spans.forEach((x, j) => x.setAttribute('aria-pressed', STRINGS[j] === lock));
+  reset();
+});
+function setLa(h) {
+  A4 = Math.max(LOW, Math.min(HIGH, h));
+  try { localStorage.violinoLa = A4; } catch {}
+  $('hz').textContent = 'La ' + A4 + ' Hz';
+  $('down').disabled = A4 === LOW; $('up').disabled = A4 === HIGH;
+  reset();
+}
+// Un tocco cambia di 1 Hz; tenendo premuto scorre.
+for (const [id, step] of [['down', -1], ['up', 1]]) {
+  const b = $(id); let timer, held = false;
+  const stop = () => clearTimeout(timer);
+  b.onpointerdown = () => { held = false; stop(); timer = setTimeout(function run() { held = true; setLa(A4 + step); if (!b.disabled) timer = setTimeout(run, 80); }, 450); };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
+  b.oncontextmenu = e => e.preventDefault();
+  b.onclick = e => { if (!held || !e.detail) setLa(A4 + step); held = false; };
+}
+
+function hear(now) {
+  an.getFloatTimeDomainData(buf);
+  const f = pitch(buf, ctx.sampleRate);
+  if (!f) { if (last && now - last > 900) { last = 0; note = null; idle(); } return; }
+  const m = 69 + 12 * Math.log2(f / A4), near = nearest(m);
+  last = now;
+  // Cambia nota solo se il suono resta altrove: vibrato e attacchi non la fanno saltare.
+  if (note === null || (near !== note && Math.abs(m - note) > .6)) {
+    if (!off) off = now;
+    if (note === null || now - off > 70) { note = near; noteAt = now; off = 0; } else return;
+  } else off = 0;
+  trail.push({ t: now, c: (m - note) * 100, n: noteAt });
+  // Media su ~2 oscillazioni di vibrato: conta il centro della nota.
+  const w = trail.filter(p => p.n === noteAt && now - p.t < 350);
+  const c = w.reduce((a, p) => a + p.c, 0) / w.length, r = Math.round(c), a = Math.abs(c);
+  const settled = now - noteAt > 220, tuning = mode === 'tune';
+  $('note').textContent = NAMES[note % 12];
+  if (!settled) { body.className = ''; $('say').textContent = '\u00a0'; }
+  else {
+    const good = a <= (tuning ? 3 : 15);
+    body.className = good ? 'ok' : tuning ? '' : 'bad';
+    $('say').textContent = good ? (tuning ? 'Accordata' : 'Intonata')
+      : (r > 0 ? '+' : '−') + Math.abs(r) + ' cent, ' + (tuning ? (c < 0 ? 'tendi' : 'allenta') : (c < 0 ? 'calante' : 'crescente'));
+  }
+  if (tuning) spans.forEach((s, i) => s.className = STRINGS[i] === note ? 'on' : '');
+}
+
+const cv = $('cv'), g = cv.getContext('2d');
+function draw(now) {
+  const W = cv.clientWidth, H = cv.clientHeight, k = devicePixelRatio || 1;
+  if (cv.width !== Math.round(W * k) || cv.height !== Math.round(H * k)) { cv.width = Math.round(W * k); cv.height = Math.round(H * k); }
+  g.setTransform(k, 0, 0, k, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const ink = getComputedStyle(body).color, x0 = W / 2, half = Math.min(W / 2 - 18, 300), SPAN = 3500, y0 = 14;
+  const x = c => x0 + Math.max(-1, Math.min(1, c / 50)) * half;
+  g.strokeStyle = g.fillStyle = ink;
+  // Bersaglio
+  g.globalAlpha = .3; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(x0, 0); g.lineTo(x0, H); g.stroke();
+  while (trail.length && now - trail[0].t > SPAN) trail.shift();
+  // La corda: in cima c'è adesso, verso il basso il passato
+  g.globalAlpha = 1; g.lineWidth = 5; g.lineCap = g.lineJoin = 'round';
+  g.strokeStyle = g.fillStyle = body.className === 'ok' ? getComputedStyle($('note')).color : ink;
+  g.beginPath();
+  let prev = null, s = 0;
+  for (const p of trail) {
+    const y = y0 + (now - p.t) / SPAN * (H - y0);
+    if (!prev || p.n !== prev.n || p.t - prev.t > 150) { s = p.c; g.moveTo(x(s), y); }
+    else { s += (p.c - s) * .4; g.lineTo(x(s), y); }
+    prev = p;
+  }
+  g.stroke();
+  if (prev && now - prev.t < 200) { g.beginPath(); g.arc(x(s), y0 + (now - prev.t) / SPAN * (H - y0), 10, 0, 7); g.fill(); }
+}
+
+function loop(now) { if (live && ctx.state === 'running') hear(now); draw(now); requestAnimationFrame(loop); }
+
+const awake = () => navigator.wakeLock?.request('screen').catch(() => {});
+async function start() {
+  $('say').textContent = '';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await ctx.resume();
+    an = ctx.createAnalyser();
+    an.fftSize = ctx.sampleRate > 50000 ? 8192 : 4096;
+    buf = new Float32Array(Math.min(an.fftSize, Math.ceil(ctx.sampleRate * .055)));
+    ctx.createMediaStreamSource(stream).connect(an);
+    live = true;
+    $('go').hidden = true; $('note').hidden = false;
+    awake(); idle();
+  } catch (e) {
+    $('say').textContent = e?.name === 'NotFoundError' ? 'Nessun microfono trovato.'
+      : 'Microfono non disponibile. Consenti l’accesso nelle impostazioni del telefono e riprova.';
+  }
+}
+$('go').onclick = start;
+$('tune').onclick = () => setMode('tune');
+$('play').onclick = () => setMode('play');
+document.addEventListener('visibilitychange', () => { if (!document.hidden && live) { ctx.resume(); awake(); } });
+setMode(mode);
+setLa(A4);
+requestAnimationFrame(loop);
+navigator.serviceWorker?.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
