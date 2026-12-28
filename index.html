@@ -94,6 +94,8 @@ function pitch(buf, sr) {
 const $ = id => document.getElementById(id), body = document.body;
 const NAMES = ['Do','Do♯','Re','Re♯','Mi','Fa','Fa♯','Sol','Sol♯','La','La♯','Si'];
 const STRINGS = [55, 62, 69, 76], LOW = 415, HIGH = 466;
+// Quinte pure (3:2) a partire dal La: scarto in semitoni dal temperamento equabile. Solo in Accorda.
+const PURE = { 55: -.0391, 62: -.01955, 69: 0, 76: .01955 };
 const spans = [...document.querySelectorAll('#strings button')];
 let lock = null, A4 = 440, mode = 'tune', ctx, an, buf, live = false, note = null, noteAt = 0, off = 0, last = 0, trail = [];
 try { if (localStorage.violinoMode === 'play') mode = 'play'; const h = +localStorage.violinoLa; if (h >= LOW && h <= HIGH) A4 = h; } catch {}
@@ -149,7 +151,7 @@ function hear(now) {
     if (!off) off = now;
     if (note === null || now - off > 70) { note = near; noteAt = now; off = 0; } else return;
   } else off = 0;
-  trail.push({ t: now, c: (m - note) * 100, n: noteAt });
+  trail.push({ t: now, c: (m - note - (mode === 'tune' ? PURE[note] : 0)) * 100, n: noteAt });
   // Media su ~2 oscillazioni di vibrato: conta il centro della nota.
   const w = trail.filter(p => p.n === noteAt && now - p.t < 350);
   const c = w.reduce((a, p) => a + p.c, 0) / w.length, r = Math.round(c), a = Math.abs(c);
