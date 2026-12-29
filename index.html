@@ -13,7 +13,7 @@
 <style>
 @font-face{font-family:Jost;font-weight:400;src:url(jost-400.woff2) format("woff2")}
 @font-face{font-family:Jost;font-weight:500;src:url(jost-500.woff2) format("woff2")}
-:root{color-scheme:light dark;--bg:light-dark(#f5f5f2,#161311);--ink:light-dark(#1a1512,#f4efe8);--ok:#a9c0a0;--bad:#efa9a1}
+:root{color-scheme:light dark;--bg:light-dark(#f5f5f2,#161311);--ink:light-dark(#1a1512,#f4efe8);--ok:#82bf74;--bad:#f47667}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
@@ -111,7 +111,7 @@ function reset() { note = null; off = 0; recent = []; idle(); }
 function paint(c) {
   if (body.className === c) return;
   body.className = c;
-  const col = { ok: '#a9c0a0', bad: '#efa9a1' }[c];
+  const col = { ok: '#82bf74', bad: '#f47667' }[c];
   document.querySelectorAll('meta[name=theme-color]').forEach(m => { m.dataset.base ||= m.content; m.content = col || m.dataset.base; });
 }
 function idle() {
